@@ -1,34 +1,371 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Dying In A Melodic Car Scene</title>
 <style>
-:root{color-scheme:dark;--page:#111315;--panel:#1b1e21;--border:#3a3f43;--text:#e7e9e9;--muted:#a2a8aa;--accent:#b8d0d8}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;padding:26px;background:var(--page);color:var(--text);font:15px/1.45 "Segoe UI",Arial,sans-serif}main{width:min(1180px,100%);margin:0 auto}header{border-bottom:1px solid var(--border);padding:0 0 18px;margin-bottom:18px}h1{font-size:clamp(26px,4vw,40px);font-weight:600;letter-spacing:-.7px;margin:0 0 5px}.meta{color:var(--muted);font-size:14px}.scope-wrap{background:#090b0c;border:1px solid #454b4e;padding:8px}canvas{display:block;width:100%;height:min(66vh,620px);min-height:380px;background:#050607}.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:13px 0 0}button,select{min-height:40px;border:1px solid #596166;border-radius:3px;background:#252a2d;color:var(--text);padding:8px 15px;font:600 14px "Segoe UI",Arial,sans-serif}button{cursor:pointer;min-width:92px}button:hover{background:#30373b}label{display:flex;align-items:center;gap:9px;color:var(--muted)}input[type=range]{width:145px;accent-color:var(--accent)}#status{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}.details{margin-top:18px;padding:14px 16px;background:var(--panel);border:1px solid var(--border)}summary{cursor:pointer;color:#d6dcde;font-weight:600}.settings{color:var(--muted);margin:12px 0 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#d9dfe1;background:#15181a;border:1px solid var(--border);padding:12px;font:12px/1.6 Consolas,monospace}.foot{margin:12px 0 0;color:var(--muted);font-size:13px}@media(max-width:600px){body{padding:14px}canvas{min-height:330px;height:52vh}#status{margin-left:0;width:100%}}
-</style></head>
-<body><main>
-<header><h1>Dying In A Melodic Car Scene</h1><div class="meta">Floatbeat &nbsp;·&nbsp; 11,025 Hz</div></header>
-<section class="scope-wrap" aria-label="Diagram visualizer"><canvas id="scope"></canvas></section>
-<div class="toolbar"><button id="play">Play</button><button id="reset">Reset</button><label>Volume <input id="volume" type="range" min="0" max="1" step="0.01" value="0.65"></label><label>View <select id="view"><option value="diagram">Diagram</option><option value="combined">Combined</option></select></label><span id="status" aria-live="polite">Stopped · 0.00 s</span></div>
-<section class="details"><details><summary>Formula and settings</summary><p class="settings">Playback mode: Floatbeat<br>Sample rate: 11,025 Hz</p><pre>(((((t/4 &amp; t/8) + (t&lt;&lt;1|t&gt;&gt;9)) &amp; (t&gt;&gt;4|t&lt;&lt;5)) - (t/3|t&gt;&gt;3) &gt;&gt;2) * 1) &amp; (t&amp;(((((t/4 &amp; t/8) + (t&lt;&lt;1|t&gt;&gt;9)) &amp; (t&gt;&gt;4|t&lt;&lt;5)) - (t/3|t&gt;&gt;3) &gt;&gt;2) * 10)) + t/8&gt;&gt; (t&gt;&gt;9)*t/((t&gt;&gt;14&amp;3)+4)</pre></details><p class="foot">Diagram view: vertical signal columns with brightness tied to the calculated value, not a waveform line. Audio is generated locally in this page.</p></section>
+  :root {
+    color-scheme: dark;
+    --page:#111315;
+    --panel:#1b1e21;
+    --panel-deep:#050607;
+    --border:#3a3f43;
+    --text:#e7e9e9;
+    --muted:#a2a8aa;
+    --diagram:#287bff;
+    --cursor-glow:#5de7ff;
+    --glow-opacity:.8;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; min-height:100vh; padding:26px;
+    background:var(--page); color:var(--text);
+    font:15px/1.45 "Segoe UI",Arial,sans-serif;
+  }
+  main { width:min(1180px,100%); margin:0 auto; }
+  header { border-bottom:1px solid var(--border); padding:0 0 18px; margin-bottom:18px; }
+  h1 { margin:0 0 5px; font-size:clamp(26px,4vw,40px); line-height:1.15; font-weight:600; letter-spacing:-.7px; }
+  .meta { color:var(--muted); font-size:14px; }
+  .scope-wrap { position:relative; overflow:hidden; background:#000; border:1px solid #454b4e; padding:0; }
+  canvas { display:block; width:100%; height:min(66vh,620px); min-height:380px; background:#000; }
+  #playhead {
+    position:absolute; z-index:2; top:0; bottom:0; left:0;
+    width:1.5px; border-radius:999px; background:#fff;
+    pointer-events:none; transform:translateX(-50%);
+    box-shadow:0 0 5px 1px rgba(255,255,255,.38),
+               0 0 12px 3px color-mix(in srgb, var(--cursor-glow) calc(var(--glow-opacity) * 100%), transparent);
+  }
+  .toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:13px 0 0; }
+  button,select,input[type=color] {
+    min-height:40px; border:1px solid #596166; border-radius:3px;
+    background:#252a2d; color:var(--text); padding:8px 13px;
+    font:600 14px "Segoe UI",Arial,sans-serif;
+  }
+  button { cursor:pointer; min-width:92px; }
+  button:hover { background:#30373b; }
+  button:disabled { opacity:.6; cursor:wait; }
+  label { display:flex; align-items:center; gap:9px; color:var(--muted); }
+  input[type=range] { width:125px; accent-color:#b8d0d8; }
+  input[type=color] { padding:3px; width:46px; cursor:pointer; }
+  #status { margin-left:auto; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .details { margin-top:18px; padding:14px 16px; background:var(--panel); border:1px solid var(--border); }
+  summary { cursor:pointer; color:#d6dcde; font-weight:600; }
+  .settings { color:var(--muted); margin:12px 0 0; }
+  pre {
+    white-space:pre-wrap; overflow-wrap:anywhere; color:#d9dfe1;
+    background:var(--panel-deep); border:1px solid var(--border);
+    padding:12px; font:12px/1.6 Consolas,monospace;
+  }
+  .foot { margin:12px 0 0; color:var(--muted); font-size:13px; }
+  @media(max-width:600px) {
+    body { padding:14px; }
+    canvas { min-height:330px; height:52vh; }
+    #status { margin-left:0; width:100%; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Dying In A Melodic Car Scene</h1>
+    <div class="meta">Floatbeat &nbsp;·&nbsp; 11,025 Hz &nbsp;·&nbsp; Diagram 1/16</div>
+  </header>
+
+  <section class="scope-wrap" id="scopeWrap" aria-label="Scrolling bytebeat diagram visualizer">
+    <canvas id="scope" aria-label="Diagram visualizer"></canvas>
+    <div id="playhead" aria-hidden="true"></div>
+  </section>
+
+  <div class="toolbar">
+    <button id="play">Play</button>
+    <button id="reset">Reset</button>
+    <label>Color
+      <select id="colorPreset">
+        <option value="blue" selected>Blue</option>
+        <option value="cyan">Cyan</option>
+        <option value="green">Green</option>
+        <option value="magenta">Magenta</option>
+        <option value="pink">Pink</option>
+        <option value="red">Red</option>
+        <option value="orange">Orange</option>
+        <option value="yellow">Yellow</option>
+        <option value="white">White</option>
+        <option value="custom">Custom</option>
+      </select>
+    </label>
+    <label id="customLabel" hidden>Custom <input id="customColor" type="color" value="#287bff"></label>
+    <label>Glow opacity <input id="glowOpacity" type="range" min="0" max="1" step="0.01" value="0.8"></label>
+    <span id="status" aria-live="polite">Stopped · 0.00 s</span>
+  </div>
+
+  <section class="details">
+    <details>
+      <summary>Formula and settings</summary>
+      <p class="settings">Playback mode: Floatbeat<br>Sample rate: 11,025 Hz<br>Diagram zoom: 1/16</p>
+      <pre>(((((t/4 &amp; t/8) + (t&lt;&lt;1|t&gt;&gt;9)) &amp; (t&gt;&gt;4|t&lt;&lt;5)) - (t/3|t&gt;&gt;3) &gt;&gt;2) * 1) &amp; (t&amp;(((((t/4 &amp; t/8) + (t&lt;&lt;1|t&gt;&gt;9)) &amp; (t&gt;&gt;4|t&lt;&lt;5)) - (t/3|t&gt;&gt;3) &gt;&gt;2) * 10)) + t/8&gt;&gt; (t&gt;&gt;9)*t/((t&gt;&gt;14&amp;3)+4)</pre>
+    </details>
+    <p class="foot">Diagram mode: every horizontal scan position contains 16 stacked vertical signal segments. New passes stamp fully opaque signal colors over the existing diagram; pixels are replaced, never additively blended.</p>
+  </section>
 </main>
+
 <script>
-(()=>{'use strict';
-const RATE=11025,canvas=document.getElementById('scope'),ctx=canvas.getContext('2d',{alpha:false}),playButton=document.getElementById('play'),resetButton=document.getElementById('reset'),volume=document.getElementById('volume'),viewSelect=document.getElementById('view'),status=document.getElementById('status');
-let audio=null,processor=null,gain=null,isPlaying=false,samplePosition=0,startedAt=0,elapsed=0,raf=0,columns=new Float32Array(0),writeIndex=0;
-// Formula retained exactly, including the original operator order and parentheses.
-function formula(t){return (((((t/4 & t/8) + (t<<1|t>>9)) & (t>>4|t<<5)) - (t/3|t>>3) >>2) * 1) & (t&(((((t/4 & t/8) + (t<<1|t>>9)) & (t>>4|t<<5)) - (t/3|t>>3) >>2) * 10)) + t/8>> (t>>9)*t/((t>>14&3)+4);}
-function fitCanvas(){const dpr=Math.min(window.devicePixelRatio||1,2),r=canvas.getBoundingClientRect();canvas.width=Math.max(1,Math.floor(r.width*dpr));canvas.height=Math.max(1,Math.floor(r.height*dpr));ctx.setTransform(dpr,0,0,dpr,0,0);columns=new Float32Array(Math.max(1,Math.floor(r.width)));draw();}
-function normalized(t){const v=formula(t);return Number.isFinite(v)?Math.max(-1,Math.min(1,v)):0;}
-function addSamples(start,count){for(let i=0;i<count;i++){columns[writeIndex]=normalized(start+i);writeIndex=(writeIndex+1)%columns.length;}}
-function draw(){const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;ctx.fillStyle='#050607';ctx.fillRect(0,0,w,h);ctx.strokeStyle='#171d20';ctx.lineWidth=1;for(let i=1;i<8;i++){let x=Math.round(w*i/8)+.5;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke();}for(let i=1;i<6;i++){let y=Math.round(h*i/6)+.5;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
-// Dollchan-style Diagram: a vertical brightness column for each time position.
-const combined=viewSelect.value==='combined',start=writeIndex;for(let x=0;x<columns.length;x++){const v=columns[(start+x)%columns.length],level=Math.abs(v),b=Math.round(25+level*220);ctx.fillStyle=`rgb(${Math.round(b*.70)},${Math.round(b*.83)},${b})`;ctx.fillRect(x*w/columns.length,h-level*h,Math.max(1,w/columns.length+.5),Math.max(1,level*h));}
-if(combined){ctx.strokeStyle='#e8f1f4';ctx.lineWidth=1;ctx.beginPath();for(let x=0;x<columns.length;x++){const v=columns[(start+x)%columns.length],y=h-((v+1)/2)*h,px=x*w/Math.max(1,columns.length-1);if(x===0)ctx.moveTo(px,y);else ctx.lineTo(px,y);}ctx.stroke();}if(isPlaying)raf=requestAnimationFrame(draw);}
-function updateStatus(){const s=isPlaying&&audio?elapsed+audio.currentTime-startedAt:elapsed;status.textContent=(isPlaying?'Playing':'Stopped')+' · '+s.toFixed(2)+' s';}
-async function start(){try{if(!audio){const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('Web Audio is not supported in this browser.');audio=new AC({sampleRate:RATE});gain=audio.createGain();gain.gain.value=Number(volume.value);processor=audio.createScriptProcessor(2048,0,1);processor.onaudioprocess=e=>{const out=e.outputBuffer.getChannelData(0),start=samplePosition;for(let i=0;i<out.length;i++){const v=formula(samplePosition++);out[i]=Number.isFinite(v)?Math.max(-1,Math.min(1,v)):0;}addSamples(start,out.length);};processor.connect(gain);gain.connect(audio.destination);}await audio.resume();startedAt=audio.currentTime;isPlaying=true;playButton.textContent='Pause';cancelAnimationFrame(raf);draw();updateStatus();}catch(err){status.textContent=err.message||'Audio could not start.';}}
-function pause(){if(!isPlaying)return;elapsed+=audio.currentTime-startedAt;isPlaying=false;audio.suspend();playButton.textContent='Play';cancelAnimationFrame(raf);draw();updateStatus();}
-playButton.addEventListener('click',()=>isPlaying?pause():start());resetButton.addEventListener('click',()=>{if(isPlaying)pause();samplePosition=0;elapsed=0;writeIndex=0;columns.fill(0);draw();updateStatus();});volume.addEventListener('input',()=>{if(gain&&audio)gain.gain.setTargetAtTime(Number(volume.value),audio.currentTime,.02);});viewSelect.addEventListener('change',draw);window.addEventListener('resize',fitCanvas);fitCanvas();updateStatus();
+(() => {
+  'use strict';
+
+  const SAMPLE_RATE = 11025;
+  const ZOOM_DIVISOR = 16;
+  const QUEUE_SIZE = 262144;
+
+  const canvas = document.getElementById('scope');
+  const ctx = canvas.getContext('2d', { alpha:false });
+  const scopeWrap = document.getElementById('scopeWrap');
+  const playhead = document.getElementById('playhead');
+  const playButton = document.getElementById('play');
+  const resetButton = document.getElementById('reset');
+  const status = document.getElementById('status');
+  const colorPreset = document.getElementById('colorPreset');
+  const customLabel = document.getElementById('customLabel');
+  const customColor = document.getElementById('customColor');
+  const glowOpacity = document.getElementById('glowOpacity');
+
+  const PALETTES = {
+    blue:    { diagram:'#287bff', glow:'#5de7ff' },
+    cyan:    { diagram:'#00c7df', glow:'#a3ffff' },
+    green:   { diagram:'#26c66a', glow:'#91ffb7' },
+    magenta: { diagram:'#bd55ff', glow:'#eea4ff' },
+    pink:    { diagram:'#ef70ad', glow:'#ffd2eb' },
+    red:     { diagram:'#e34747', glow:'#ff9b8b' },
+    orange:  { diagram:'#e98a25', glow:'#ffd39a' },
+    yellow:  { diagram:'#d6bd31', glow:'#fff5a6' },
+    white:   { diagram:'#e8eeee', glow:'#ffffff' }
+  };
+
+  let audio = null;
+  let processor = null;
+  let gain = null;
+  let playing = false;
+  let rafId = 0;
+  let sampleClock = 0;
+  let lastQueuedT = -1;
+  let startedAt = 0;
+  let elapsedBeforeStart = 0;
+  let cursorX = 0;
+  let columnWidth = 1;
+  let logicalWidth = 1024;
+  let logicalHeight = 256;
+  let group = new Float32Array(ZOOM_DIVISOR);
+  let groupCount = 0;
+  let queue = new Float32Array(QUEUE_SIZE);
+  let queueRead = 0;
+  let queueWrite = 0;
+
+  // The formula is deliberately kept in the exact order and parenthesization supplied.
+  function formula(t) {
+    return (((((t/4 & t/8) + (t<<1|t>>9)) & (t>>4|t<<5)) - (t/3|t>>3) >>2) * 1) & (t&(((((t/4 & t/8) + (t<<1|t>>9)) & (t>>4|t<<5)) - (t/3|t>>3) >>2) * 10)) + t/8>> (t>>9)*t/((t>>14&3)+4);
+  }
+
+  // Dollchan Floatbeat conversion: clamp to [-1, 1], then map to 0..255 for the diagram.
+  function floatbeatValue(t) {
+    const raw = formula(t);
+    const value = Number.isFinite(raw) ? Math.max(-1, Math.min(1, raw)) : 0;
+    return value;
+  }
+
+  function diagramLevel(value) {
+    return Math.max(0, Math.min(255, Math.round((value + 1) * 127.5)));
+  }
+
+  function enqueue(value) {
+    if (queueWrite - queueRead >= QUEUE_SIZE) queueRead = queueWrite - QUEUE_SIZE + 1;
+    queue[queueWrite % QUEUE_SIZE] = value;
+    queueWrite++;
+  }
+
+  function parseHex(hex) {
+    const value = hex.replace('#','');
+    return {
+      r:parseInt(value.slice(0,2),16),
+      g:parseInt(value.slice(2,4),16),
+      b:parseInt(value.slice(4,6),16)
+    };
+  }
+
+  function setPalette() {
+    const selected = colorPreset.value;
+    const palette = selected === 'custom'
+      ? { diagram:customColor.value, glow:customColor.value }
+      : PALETTES[selected];
+    document.documentElement.style.setProperty('--diagram', palette.diagram);
+    document.documentElement.style.setProperty('--cursor-glow', palette.glow);
+    document.documentElement.style.setProperty('--glow-opacity', glowOpacity.value);
+    customLabel.hidden = selected !== 'custom';
+  }
+
+  function resizeCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = scopeWrap.getBoundingClientRect();
+    logicalWidth = Math.max(1, Math.floor(rect.width));
+    logicalHeight = Math.max(1, Math.floor(rect.height));
+    canvas.width = Math.max(1, Math.floor(logicalWidth * dpr));
+    canvas.height = Math.max(1, Math.floor(logicalHeight * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, logicalWidth, logicalHeight);
+    cursorX = Math.min(cursorX, logicalWidth - 1);
+    positionPlayhead();
+  }
+
+  function positionPlayhead() {
+    playhead.style.left = `${cursorX}px`;
+  }
+
+  // One screen column represents 16 consecutive samples at 1/16 zoom.
+  // Each sample paints its own vertical segment. This is Diagram mode, not Points mode.
+  // Every stamp is fully opaque. A new pass replaces the pixels it touches;
+  // it never uses screen/lighten/additive blending, so repeated loops cannot
+  // accumulate brightness. Untouched pixels from earlier passes remain visible.
+  function stampDiagramColumn(values) {
+    const base = parseHex(getComputedStyle(document.documentElement).getPropertyValue('--diagram').trim() || '#287bff');
+    const bandHeight = logicalHeight / ZOOM_DIVISOR;
+    const x = cursorX;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    for (let row = 0; row < ZOOM_DIVISOR; row++) {
+      const level = diagramLevel(values[row]);
+      const scale = level / 255;
+      const r = Math.round(base.r * scale);
+      const g = Math.round(base.g * scale);
+      const b = Math.round(base.b * scale);
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      const top = row * bandHeight;
+      // Filled vertical segment for this sample's 1/16-height slot.
+      ctx.fillRect(x, top, 1.15, Math.ceil(bandHeight + 0.25));
+    }
+    ctx.restore();
+
+    cursorX++;
+    if (cursorX >= logicalWidth) cursorX = 0; // Keep the canvas; the next pass overlays it.
+    positionPlayhead();
+  }
+
+  function consumeDiagramQueue() {
+    while (queueRead < queueWrite) {
+      group[groupCount++] = queue[queueRead % QUEUE_SIZE];
+      queueRead++;
+      if (groupCount === ZOOM_DIVISOR) {
+        stampDiagramColumn(group);
+        groupCount = 0;
+      }
+    }
+  }
+
+  function elapsedSeconds() {
+    return elapsedBeforeStart + (playing && audio ? audio.currentTime - startedAt : 0);
+  }
+
+  function updateStatus() {
+    status.textContent = `${playing ? 'Playing' : 'Stopped'} · ${elapsedSeconds().toFixed(2)} s`;
+  }
+
+  function renderLoop() {
+    if (!playing) return;
+    consumeDiagramQueue();
+    updateStatus();
+    rafId = requestAnimationFrame(renderLoop);
+  }
+
+  async function startPlayback() {
+    try {
+      if (!audio) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) throw new Error('Web Audio is not supported in this browser.');
+        try {
+          audio = new AudioContextClass({ sampleRate:SAMPLE_RATE });
+        } catch (_) {
+          audio = new AudioContextClass();
+        }
+        gain = audio.createGain();
+        gain.gain.value = 0.65;
+        processor = audio.createScriptProcessor(2048, 0, 1);
+        processor.onaudioprocess = event => {
+          const output = event.outputBuffer.getChannelData(0);
+          const step = SAMPLE_RATE / audio.sampleRate;
+          for (let i = 0; i < output.length; i++) {
+            const t = Math.floor(sampleClock);
+            const value = floatbeatValue(t);
+            output[i] = value;
+
+            if (t > lastQueuedT) {
+              for (let sample = lastQueuedT + 1; sample <= t; sample++) {
+                enqueue(floatbeatValue(sample));
+              }
+              lastQueuedT = t;
+            }
+            sampleClock += step;
+          }
+        };
+        processor.connect(gain);
+        gain.connect(audio.destination);
+      }
+      await audio.resume();
+      startedAt = audio.currentTime;
+      playing = true;
+      playButton.textContent = 'Pause';
+      cancelAnimationFrame(rafId);
+      renderLoop();
+    } catch (error) {
+      status.textContent = error.message || 'Audio could not start.';
+    }
+  }
+
+  function pausePlayback() {
+    if (!playing) return;
+    elapsedBeforeStart += audio.currentTime - startedAt;
+    playing = false;
+    audio.suspend();
+    playButton.textContent = 'Play';
+    cancelAnimationFrame(rafId);
+    consumeDiagramQueue();
+    updateStatus();
+  }
+
+  function resetPlayback() {
+    elapsedBeforeStart = 0;
+    if (playing) startedAt = audio ? audio.currentTime : 0;
+    sampleClock = 0;
+    lastQueuedT = -1;
+    queueRead = 0;
+    queueWrite = 0;
+    groupCount = 0;
+    cursorX = 0;
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, logicalWidth, logicalHeight);
+    ctx.restore();
+    positionPlayhead();
+    updateStatus();
+  }
+
+  playButton.addEventListener('click', () => {
+    if (playing) pausePlayback();
+    else startPlayback();
+  });
+  resetButton.addEventListener('click', resetPlayback);
+  colorPreset.addEventListener('change', setPalette);
+  customColor.addEventListener('input', setPalette);
+  glowOpacity.addEventListener('input', () => {
+    document.documentElement.style.setProperty('--glow-opacity', glowOpacity.value);
+  });
+  window.addEventListener('resize', resizeCanvas);
+
+  setPalette();
+  resizeCanvas();
+  updateStatus();
 })();
-</script></body></html>
+</script>
+</body>
+</html>
