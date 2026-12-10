@@ -29,10 +29,24 @@
   .meta { color:var(--muted); font-size:14px; }
   .scope-wrap { position:relative; overflow:hidden; background:#000; border:1px solid #454b4e; padding:0; }
   canvas { display:block; width:100%; height:min(66vh,620px); min-height:380px; background:#000; }
+  #lagBar {
+    position:absolute; z-index:3; top:8px; right:10px;
+    color:#ff2a2a;
+    background:transparent;
+    border:0;
+    box-shadow:none;
+    text-shadow:none;
+    filter:none;
+    pointer-events:none;
+    font:600 13px/1.2 Consolas,monospace;
+    font-variant-numeric:tabular-nums;
+  }
   #playhead {
     position:absolute; z-index:2; top:0; bottom:0; left:0;
     width:1.5px; border-radius:999px; background:#fff;
-    pointer-events:none; transform:translateX(-50%);
+    pointer-events:none;
+    will-change:transform;
+    transform:translate3d(0,0,0) translateX(-50%);
     box-shadow:0 0 5px 1px rgba(255,255,255,.38),
                0 0 12px 3px color-mix(in srgb, var(--cursor-glow) calc(var(--glow-opacity) * 100%), transparent);
   }
@@ -74,6 +88,7 @@
 
   <section class="scope-wrap" id="scopeWrap" aria-label="Scrolling bytebeat diagram visualizer">
     <canvas id="scope" aria-label="Diagram visualizer"></canvas>
+    <div id="lagBar" aria-live="off">Lag: 0.0%</div>
     <div id="playhead" aria-hidden="true"></div>
   </section>
 
@@ -115,11 +130,11 @@
 
   const SAMPLE_RATE = 11025;
   const ZOOM_DIVISOR = 16;
-  const QUEUE_SIZE = 262144;
 
   const canvas = document.getElementById('scope');
   const ctx = canvas.getContext('2d', { alpha:false });
   const scopeWrap = document.getElementById('scopeWrap');
+  const lagBar = document.getElementById('lagBar');
   const playhead = document.getElementById('playhead');
   const playButton = document.getElementById('play');
   const resetButton = document.getElementById('reset');
@@ -147,18 +162,16 @@
   let playing = false;
   let rafId = 0;
   let sampleClock = 0;
-  let lastQueuedT = -1;
   let startedAt = 0;
   let elapsedBeforeStart = 0;
+  let renderedColumns = 0;
   let cursorX = 0;
-  let columnWidth = 1;
   let logicalWidth = 1024;
   let logicalHeight = 256;
-  let group = new Float32Array(ZOOM_DIVISOR);
-  let groupCount = 0;
-  let queue = new Float32Array(QUEUE_SIZE);
-  let queueRead = 0;
-  let queueWrite = 0;
+  let baseRgb = { r:40, g:123, b:255 };
+  let lastFrameMs = 0;
+  let smoothLagPct = 0;
+  const columnValues = new Float32Array(ZOOM_DIVISOR);
 
   // The formula is deliberately kept in the exact order and parenthesization supplied.
   function formula(t) {
@@ -168,18 +181,11 @@
   // Dollchan Floatbeat conversion: clamp to [-1, 1], then map to 0..255 for the diagram.
   function floatbeatValue(t) {
     const raw = formula(t);
-    const value = Number.isFinite(raw) ? Math.max(-1, Math.min(1, raw)) : 0;
-    return value;
+    return Number.isFinite(raw) ? Math.max(-1, Math.min(1, raw)) : 0;
   }
 
   function diagramLevel(value) {
     return Math.max(0, Math.min(255, Math.round((value + 1) * 127.5)));
-  }
-
-  function enqueue(value) {
-    if (queueWrite - queueRead >= QUEUE_SIZE) queueRead = queueWrite - QUEUE_SIZE + 1;
-    queue[queueWrite % QUEUE_SIZE] = value;
-    queueWrite++;
   }
 
   function parseHex(hex) {
@@ -196,6 +202,7 @@
     const palette = selected === 'custom'
       ? { diagram:customColor.value, glow:customColor.value }
       : PALETTES[selected];
+    baseRgb = parseHex(palette.diagram);
     document.documentElement.style.setProperty('--diagram', palette.diagram);
     document.documentElement.style.setProperty('--cursor-glow', palette.glow);
     document.documentElement.style.setProperty('--glow-opacity', glowOpacity.value);
@@ -212,12 +219,33 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, logicalWidth, logicalHeight);
-    cursorX = Math.min(cursorX, logicalWidth - 1);
+    cursorX = (renderedColumns % logicalWidth);
     positionPlayhead();
   }
 
   function positionPlayhead() {
-    playhead.style.left = `${cursorX}px`;
+    playhead.style.transform = `translate3d(${cursorX.toFixed(3)}px, 0, 0) translateX(-50%)`;
+  }
+
+  function setLagDisplay(pct) {
+    const clamped = Math.max(0, Math.min(999.9, pct));
+    lagBar.textContent = `Lag: ${clamped.toFixed(1)}%`;
+  }
+
+  function updateLag(nowMs) {
+    if (!playing) {
+      smoothLagPct = 0;
+      setLagDisplay(0);
+      return;
+    }
+    if (lastFrameMs > 0) {
+      const dtMs = nowMs - lastFrameMs;
+      const nominalFrameMs = 1000 / 60;
+      const instantDriftPct = Math.max(0, ((dtMs - nominalFrameMs) / nominalFrameMs) * 100);
+      smoothLagPct = smoothLagPct * 0.82 + instantDriftPct * 0.18;
+      setLagDisplay(smoothLagPct);
+    }
+    lastFrameMs = nowMs;
   }
 
   // One screen column represents 16 consecutive samples at 1/16 zoom.
@@ -225,54 +253,53 @@
   // Every stamp is fully opaque. A new pass replaces the pixels it touches;
   // it never uses screen/lighten/additive blending, so repeated loops cannot
   // accumulate brightness. Untouched pixels from earlier passes remain visible.
-  function stampDiagramColumn(values) {
-    const base = parseHex(getComputedStyle(document.documentElement).getPropertyValue('--diagram').trim() || '#287bff');
+  function stampDiagramColumn(colIndex, values) {
     const bandHeight = logicalHeight / ZOOM_DIVISOR;
-    const x = cursorX;
+    const x = colIndex % logicalWidth;
+    const segH = Math.ceil(bandHeight + 0.25);
 
-    ctx.save();
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
     for (let row = 0; row < ZOOM_DIVISOR; row++) {
-      const level = diagramLevel(values[row]);
-      const scale = level / 255;
-      const r = Math.round(base.r * scale);
-      const g = Math.round(base.g * scale);
-      const b = Math.round(base.b * scale);
+      const scale = diagramLevel(values[row]) / 255;
+      const r = Math.round(baseRgb.r * scale);
+      const g = Math.round(baseRgb.g * scale);
+      const b = Math.round(baseRgb.b * scale);
       ctx.fillStyle = `rgb(${r},${g},${b})`;
-      const top = row * bandHeight;
-      // Filled vertical segment for this sample's 1/16-height slot.
-      ctx.fillRect(x, top, 1.15, Math.ceil(bandHeight + 0.25));
-    }
-    ctx.restore();
-
-    cursorX++;
-    if (cursorX >= logicalWidth) cursorX = 0; // Keep the canvas; the next pass overlays it.
-    positionPlayhead();
-  }
-
-  function consumeDiagramQueue() {
-    while (queueRead < queueWrite) {
-      group[groupCount++] = queue[queueRead % QUEUE_SIZE];
-      queueRead++;
-      if (groupCount === ZOOM_DIVISOR) {
-        stampDiagramColumn(group);
-        groupCount = 0;
-      }
+      ctx.fillRect(x, row * bandHeight, 1.15, segH);
     }
   }
 
   function elapsedSeconds() {
-    return elapsedBeforeStart + (playing && audio ? audio.currentTime - startedAt : 0);
+    return elapsedBeforeStart + (playing && audio ? Math.max(0, audio.currentTime - startedAt) : 0);
+  }
+
+  function syncDiagramToAudioClock() {
+    const liveSample = Math.min(sampleClock, elapsedSeconds() * SAMPLE_RATE);
+    const liveColumnFloat = liveSample / ZOOM_DIVISOR;
+    const targetColumn = Math.floor(liveColumnFloat);
+
+    while (renderedColumns < targetColumn) {
+      const baseT = renderedColumns * ZOOM_DIVISOR;
+      for (let row = 0; row < ZOOM_DIVISOR; row++) {
+        columnValues[row] = floatbeatValue(baseT + row);
+      }
+      stampDiagramColumn(renderedColumns, columnValues);
+      renderedColumns++;
+    }
+
+    cursorX = liveColumnFloat % logicalWidth;
+    positionPlayhead();
   }
 
   function updateStatus() {
     status.textContent = `${playing ? 'Playing' : 'Stopped'} · ${elapsedSeconds().toFixed(2)} s`;
   }
 
-  function renderLoop() {
+  function renderLoop(nowMs) {
     if (!playing) return;
-    consumeDiagramQueue();
+    updateLag(nowMs);
+    syncDiagramToAudioClock();
     updateStatus();
     rafId = requestAnimationFrame(renderLoop);
   }
@@ -294,16 +321,7 @@
           const output = event.outputBuffer.getChannelData(0);
           const step = SAMPLE_RATE / audio.sampleRate;
           for (let i = 0; i < output.length; i++) {
-            const t = Math.floor(sampleClock);
-            const value = floatbeatValue(t);
-            output[i] = value;
-
-            if (t > lastQueuedT) {
-              for (let sample = lastQueuedT + 1; sample <= t; sample++) {
-                enqueue(floatbeatValue(sample));
-              }
-              lastQueuedT = t;
-            }
+            output[i] = floatbeatValue(Math.floor(sampleClock));
             sampleClock += step;
           }
         };
@@ -312,10 +330,12 @@
       }
       await audio.resume();
       startedAt = audio.currentTime;
+      lastFrameMs = 0;
+      smoothLagPct = 0;
       playing = true;
       playButton.textContent = 'Pause';
       cancelAnimationFrame(rafId);
-      renderLoop();
+      rafId = requestAnimationFrame(renderLoop);
     } catch (error) {
       status.textContent = error.message || 'Audio could not start.';
     }
@@ -323,12 +343,15 @@
 
   function pausePlayback() {
     if (!playing) return;
-    elapsedBeforeStart += audio.currentTime - startedAt;
+    syncDiagramToAudioClock();
+    elapsedBeforeStart += Math.max(0, audio.currentTime - startedAt);
     playing = false;
+    lastFrameMs = 0;
+    smoothLagPct = 0;
+    setLagDisplay(0);
     audio.suspend();
     playButton.textContent = 'Play';
     cancelAnimationFrame(rafId);
-    consumeDiagramQueue();
     updateStatus();
   }
 
@@ -336,11 +359,11 @@
     elapsedBeforeStart = 0;
     if (playing) startedAt = audio ? audio.currentTime : 0;
     sampleClock = 0;
-    lastQueuedT = -1;
-    queueRead = 0;
-    queueWrite = 0;
-    groupCount = 0;
+    renderedColumns = 0;
     cursorX = 0;
+    lastFrameMs = 0;
+    smoothLagPct = 0;
+    setLagDisplay(0);
     ctx.save();
     ctx.globalCompositeOperation = 'source-over';
     ctx.fillStyle = '#000';
@@ -364,6 +387,7 @@
 
   setPalette();
   resizeCanvas();
+  setLagDisplay(0);
   updateStatus();
 })();
 </script>
